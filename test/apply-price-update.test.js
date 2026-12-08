@@ -79,3 +79,11 @@ test('WI-128: an unchanged price skips the recompute but records the operation',
   assert.deepEqual(r.state.effective_price, s.effective_price);
   assert.equal(applyPriceUpdate(r.state, update('op-1', 1999, 'EUR'), { now }).outcome, 'duplicate');
 });
+
+test('WI-128: a currency-only change is not skipped and emits PriceChanged', () => {
+  const r = applyPriceUpdate(createOfferState(offer, { now }), update('op-1', 1999, 'PLN'), { now });
+  assert.equal(r.outcome, 'applied');
+  assert.deepEqual(r.state.effective_price, { amount_minor: 1999, currency: 'PLN' });
+  assert.equal(r.events.length, 1);
+  assert.equal(r.events[0].currency, 'PLN');
+});

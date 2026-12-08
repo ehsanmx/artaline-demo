@@ -33,8 +33,9 @@ export function applyPriceUpdate(state, update, { now }) {
   const applied_op_ids = [...state.applied_op_ids, update.op_id];
 
   // WI-128: most seller updates repeat the current price. Skip the expensive recompute
-  // (and the republish) when the price did not change.
-  if (update.price.amount_minor === state.seller_price.amount_minor) {
+  // (and the republish) when the price did not change. Amount AND currency must match:
+  // 1999 EUR -> 1999 PLN is a price change.
+  if (samePrice(update.price, state.seller_price)) {
     return { state: { ...state, applied_op_ids, updated_at: now.toISOString() }, events: [], outcome: 'unchanged' };
   }
 
