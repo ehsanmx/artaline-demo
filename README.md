@@ -43,7 +43,8 @@ The diff between revisions is one line in [`src/pricing/apply-price-update.js`](
 | `scripts/check-bug.mjs` | Replays baseline, rev 1 and rev 2 through the adapter with no Artaline packages. |
 | `tools/` | The Artaline tools as single-file bundles: `arta.mjs` (`@arta/cli`), `arta-replay.mjs` (`@arta/replay`) with its replay child process in `replay/runner/child.mjs`, and `THIRD-PARTY-NOTICES.txt`. Built with `npm run bundle` from Artaline commit `57311e5`. Used by the demo and the workflow, always from the protected base. |
 | `scripts/demo.sh` | Runs the whole story with the Artaline tools: revisions, replays, gate, approval, export. Expected output in `demo/expected-output.txt`. |
-| `.github/workflows/replay.yml` | The protected workflow that replays a PR and signs one attestation per evaluation. |
+| `.github/workflows/pr.yml` | Fires on each pull request. Has no permissions and runs no PR code; it only starts `replay.yml`. |
+| `.github/workflows/replay.yml` | The protected workflow (runs from `main` via `workflow_run`) that replays a PR, signs one attestation per evaluation and posts the `arta/gate` status on the PR. |
 | `.github/CODEOWNERS` | Owner review for `arta/`, `harness/`, `datasets/`, `tools/` and workflows. |
 
 ### Dataset
@@ -142,5 +143,6 @@ node scripts/check-bug.mjs                 # baseline vs rev 1 vs rev 2 on 12,00
 - **Rules come from the base.** Rules, harness, dataset and tools are read from the protected base, never from the PR. Changes to them need CODEOWNERS review.
 - **Untrusted code can't sign.** `replay.yml` runs the candidate code in a job with a read-only token and no secrets. A separate job holds the signing identity (`id-token: write`) and only signs the statement files. The candidate code never runs there.
 - **The gate checks the signer.** A last job checks each signature with `gh attestation verify` against the pinned identity, runs the gate on the verified results only and writes the plain-language brief as the job summary.
+- **The PR can't change its checker.** GitHub blocks `pull_request_target` on public repos by default, so `pr.yml` fires on the PR and `replay.yml` runs via `workflow_run`, which always uses the workflow file from `main`.
 - **Verifiers are pinned.** The signer's identity is `https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main`. That is the only entry in each evaluation's `eligible_verifiers`.
 - **Replays are deterministic.** The adapter uses only the case input and `ctx`: no wall clock and no `Math.random`.

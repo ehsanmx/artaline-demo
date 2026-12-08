@@ -1,0 +1,18 @@
+# Trigger only. GitHub blocks pull_request_target on public repositories by default, so the
+# protected replay workflow (replay.yml) starts via workflow_run when this one completes.
+# This workflow runs no PR code and has no permissions.
+name: pr
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Pull request event recorded; replay.yml runs next from main."
