@@ -21,7 +21,7 @@ The `pricing` process computes an offer's effective price from seller price upda
 | rev 1 | `3c1be279a0f45a155aa2f6e4395e15e09db65907` | **failed** (3 of 12,000) | passed | passed |
 | rev 2 | `b06a3a7c0830d0a40669e191ccfaccd8de727847` | passed | passed | passed |
 
-The harness is pinned at `bac7fa80895b6c69d64e5fd59fbf04f7a40adf54`, the commit that added it. The same SHAs are in [`demo/shas.json`](demo/shas.json). Commits on `main` after the baseline change only documentation.
+The harness is pinned at `bac7fa80895b6c69d64e5fd59fbf04f7a40adf54`, the commit that added it. The same SHAs are in [`demo/shas.json`](demo/shas.json). Commits on `main` after the baseline change only documentation, the demo script and the workflow; `src/`, `arta/`, the harness and the dataset are unchanged.
 
 The diff between revisions is one line in [`src/pricing/apply-price-update.js`](src/pricing/apply-price-update.js):
 
@@ -41,7 +41,7 @@ The diff between revisions is one line in [`src/pricing/apply-price-update.js`](
 | `datasets/pricing-updates-2026-10/` | The pinned dataset: `manifest.json` and `cases.jsonl` (12,000 update sequences, one offer each). |
 | `scripts/generate-dataset.mjs` | Seeded generator for the dataset. It checks that exactly 3 cases contain an authorized currency-only change. Run with `--check` to confirm the committed files match. |
 | `scripts/check-bug.mjs` | Replays baseline, rev 1 and rev 2 through the adapter with no Artaline packages. |
-| `scripts/demo.sh` | Runs the whole demo. |
+| `scripts/demo.sh` | Runs the whole story with the Artaline tools: revisions, replays, gate, approval, export. Expected output in `demo/expected-output.txt`. |
 | `.github/workflows/replay.yml` | The protected workflow that replays a PR and signs one attestation per evaluation. |
 | `.github/CODEOWNERS` | Owner review for `arta/`, `harness/`, `datasets/` and workflows. |
 
@@ -63,68 +63,86 @@ Each line is `{"case_id", "at", "input": {"offer", "updates": [...]}}`. The repl
 
 ## Run the demo
 
-You need Node.js 22.12 or later and git. There are no dependencies to install.
+You need Node.js 22.12 or later and git.
 
 ```sh
-git clone https://github.com/ehsanmx/artaline-demo.git
-cd artaline-demo
-git fetch origin wi-128/skip-unchanged-updates   # rev 1 and rev 2 live on this branch
-
-npm test                                   # service unit tests
-node scripts/generate-dataset.mjs --check  # the dataset matches its seeded generator
-node scripts/check-bug.mjs                 # baseline vs rev 1 vs rev 2 on 12,000 cases
+git clone https://github.com/ehsanmx/artaline-demo.git && cd artaline-demo
+npm install -g @arta/cli @arta/replay    # not published yet, see below
+scripts/demo.sh
 ```
 
-`check-bug.mjs` prints:
+`@arta/cli` and `@arta/replay` are not on npm yet. Until they are, build them from the Artaline repository and point the script at them: `ARTA_CLI=<artaline>/packages/cli/bin/arta.js ARTA_REPLAY=<artaline>/packages/replay/bin/arta-replay.js scripts/demo.sh`. The script looks for `$ARTA_CLI`/`$ARTA_REPLAY`, then `arta`/`arta-replay` on your PATH, then `node_modules/.bin`.
+
+It prints (also in [`demo/expected-output.txt`](demo/expected-output.txt)):
 
 ```text
-rev 1:
-  replay.event-stream         FAIL  3 of 12,000 cases lose a PriceChanged (3 cases differ)
-      pu-001288  missing PriceChanged op-001288-1 -> 1999 PLN
-      pu-005420  missing PriceChanged op-005420-1 -> 1999 EUR
-      pu-010343  missing PriceChanged op-010343-1 -> 1999 EUR
-  replay.effective-price      pass  0 cases with a different effective price
-  replay.authorization-trace  pass  0 cases with untraced price changes
+WI-128: "Skip price updates that change nothing, to cut compute cost."
+Requested by sam-okafor, built by codex-agent in PR #1287, approved by jonas-weber (owner of
+the pricing process). Rules, harness and data come from main (0dfa3d1).
 
-rev 2:
-  replay.event-stream         pass  0 of 12,000 cases lose a PriceChanged (0 cases differ)
-  replay.effective-price      pass  0 cases with a different effective price
-  replay.authorization-trace  pass  0 cases with untraced price changes
+1. The agent's first try
+  Rev 1 (3c1be27) skips the recompute when the new amount equals the old one.
+  Replayed next to main on 12,000 pinned cases:
+    ✗ replay.event-stream failed — 3 of 12,000 cases
+      pu-001288: missing PriceChanged for offer_id off-001288
+      pu-005420: missing PriceChanged for offer_id off-005420
+      pu-010343: missing PriceChanged for offer_id off-010343
+    ✓ replay.effective-price passed — 12,000 cases
+    ✓ replay.authorization-trace passed — 12,000 cases
+  The gate:
+    ✗ Blocked — 1 thing needs to happen
+      A rule failed on test data. [EVALUATION_FAILED replay.event-stream]
+      Waiting for a person to approve. [APPROVAL_MISSING]
+  Jonas's brief says: "Blocked — 1 thing needs to happen"
+  The 3 failing cases go back to the agent (fix attempt 1 of 3).
+
+2. The fix
+  Rev 2 (b06a3a7) compares amount and currency.
+  Replayed next to main on 12,000 pinned cases:
+    ✓ replay.event-stream passed — 12,000 cases
+    ✓ replay.effective-price passed — 12,000 cases
+    ✓ replay.authorization-trace passed — 12,000 cases
+  The gate:
+    ○ Waiting for approval
+      Waiting for a person to approve. [APPROVAL_MISSING]
+  Jonas's brief says: "Ready for your approval"
+
+3. Jonas approves
+  jonas-weber approves exactly rev 2 (revision sha256:ad3cf84f112a…).
+  The gate:
+    ✓ Assured
+      Valid until 2026-12-01T16:05:00Z.
+  Jonas's brief says: "Approved — nothing is needed from you"
+
+4. Anyone can re-check
+  Revision, rules, results and decision go into one file, checked offline:
+    ✓ Export verified — same result: assured
+  Someone edits rev 1's export to hide the failed check:
+    ✗ Export does not verify — 7 problems:
+      assurance_case.attestations[2].status: stored failed, recomputed passed
+      gate.status: stored blocked, recomputed awaiting_approval
+      gate.reasons: stored [EVALUATION_FAILED replay.event-stream, APPROVAL_MISSING], recomputed [APPROVAL_MISSING]
+
+Locally nothing is signed: the gate trusts each result as signed by its runner_identity.
+In CI, .github/workflows/replay.yml signs each result in a job the PR code never runs in.
 ```
 
-### With the Artaline tools (wired up after integration)
+The script stops with an error if any step ends differently. Times are fixed, so the output is the same on every run. `scripts/demo.sh --check` compares the output with `demo/expected-output.txt`. `scripts/demo.sh --keep` keeps the generated files (revisions, statements, evidence, briefs, exports) in `out/`.
 
-`@arta/replay` and `@arta/cli` are not published yet. Once they are, `scripts/demo.sh` runs the same story through them. For each revision and evaluation it runs:
+**Signed in CI, trusted locally.** In CI, `.github/workflows/replay.yml` signs each replay result with the workflow's Sigstore identity, in a job where the PR code never runs, and the gate job checks those signatures. Locally nothing is signed: `arta gate --local` trusts each result as signed by the `runner_identity` written in it, and says so. The local run shows the logic; only the CI run is evidence.
+
+Without the Artaline tools you can still check the pieces:
 
 ```sh
-arta-replay run \
-  --evaluation arta/evaluations/replay.event-stream.yaml \
-  --dataset datasets/pricing-updates-2026-10 \
-  --baseline .worktrees/baseline --head .worktrees/rev1 \
-  --adapter harness/pricing/adapter.mjs \
-  --baseline-sha 0dfa3d11731a9f460b65611ccf0478508d1f27e9 \
-  --head-sha 3c1be279a0f45a155aa2f6e4395e15e09db65907 \
-  --out out/rev1
-# writes out/rev1/replay.event-stream.statement.json; exit 0 = passed, 1 = failed
+npm test                                   # service unit tests
+node scripts/generate-dataset.mjs --check  # the dataset matches its seeded generator
+node scripts/check-bug.mjs                 # baseline vs rev 1 vs rev 2 on 12,000 cases, plain Node
 ```
-
-Then it runs the gate on the statements:
-
-```sh
-arta gate --local \
-  --revision demo/change-revision.rev1.json \
-  --attestations out/rev1 \
-  --policy arta/policy.yaml \
-  --evaluations arta/evaluations \
-  --contracts arta/contracts
-# rev 1: blocked (EVALUATION_FAILED replay.event-stream). rev 2: awaiting approval.
-```
-
-Locally the statements are unsigned. The gate treats a bare statement as signed by its `runner_identity` and says so.
 
 ## How the trust boundary works
 
 - **Rules come from the base.** Rules, harness and dataset are read from the protected base, never from the PR. Changes to them need CODEOWNERS review.
 - **Untrusted code can't sign.** `replay.yml` runs the candidate code in a job with a read-only token and no secrets. A separate job holds the signing identity (`id-token: write`) and only signs the statement files. The candidate code never runs there.
+- **The gate checks the signer.** A last job checks each signature with `gh attestation verify` against the pinned identity, runs the gate on the verified results only and writes the plain-language brief as the job summary.
 - **Verifiers are pinned.** The signer's identity is `https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main`. That is the only entry in each evaluation's `eligible_verifiers`.
 - **Replays are deterministic.** The adapter uses only the case input and `ctx`: no wall clock and no `Math.random`.

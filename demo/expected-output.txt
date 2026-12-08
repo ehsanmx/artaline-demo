@@ -1,0 +1,49 @@
+WI-128: "Skip price updates that change nothing, to cut compute cost."
+Requested by sam-okafor, built by codex-agent in PR #1287, approved by jonas-weber (owner of
+the pricing process). Rules, harness and data come from main (0dfa3d1).
+
+1. The agent's first try
+  Rev 1 (3c1be27) skips the recompute when the new amount equals the old one.
+  Replayed next to main on 12,000 pinned cases:
+    ✗ replay.event-stream failed — 3 of 12,000 cases
+      pu-001288: missing PriceChanged for offer_id off-001288
+      pu-005420: missing PriceChanged for offer_id off-005420
+      pu-010343: missing PriceChanged for offer_id off-010343
+    ✓ replay.effective-price passed — 12,000 cases
+    ✓ replay.authorization-trace passed — 12,000 cases
+  The gate:
+    ✗ Blocked — 1 thing needs to happen
+      A rule failed on test data. [EVALUATION_FAILED replay.event-stream]
+      Waiting for a person to approve. [APPROVAL_MISSING]
+  Jonas's brief says: "Blocked — 1 thing needs to happen"
+  The 3 failing cases go back to the agent (fix attempt 1 of 3).
+
+2. The fix
+  Rev 2 (b06a3a7) compares amount and currency.
+  Replayed next to main on 12,000 pinned cases:
+    ✓ replay.event-stream passed — 12,000 cases
+    ✓ replay.effective-price passed — 12,000 cases
+    ✓ replay.authorization-trace passed — 12,000 cases
+  The gate:
+    ○ Waiting for approval
+      Waiting for a person to approve. [APPROVAL_MISSING]
+  Jonas's brief says: "Ready for your approval"
+
+3. Jonas approves
+  jonas-weber approves exactly rev 2 (revision sha256:ad3cf84f112a…).
+  The gate:
+    ✓ Assured
+      Valid until 2026-12-01T16:05:00Z.
+  Jonas's brief says: "Approved — nothing is needed from you"
+
+4. Anyone can re-check
+  Revision, rules, results and decision go into one file, checked offline:
+    ✓ Export verified — same result: assured
+  Someone edits rev 1's export to hide the failed check:
+    ✗ Export does not verify — 7 problems:
+      assurance_case.attestations[2].status: stored failed, recomputed passed
+      gate.status: stored blocked, recomputed awaiting_approval
+      gate.reasons: stored [EVALUATION_FAILED replay.event-stream, APPROVAL_MISSING], recomputed [APPROVAL_MISSING]
+
+Locally nothing is signed: the gate trusts each result as signed by its runner_identity.
+In CI, .github/workflows/replay.yml signs each result in a job the PR code never runs in.

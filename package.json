@@ -10,7 +10,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "test": "node --test",
+    "test": "node --test 'test/*.test.js'",
     "generate-dataset": "node scripts/generate-dataset.mjs",
     "check-dataset": "node scripts/generate-dataset.mjs --check",
     "check-bug": "node scripts/check-bug.mjs"

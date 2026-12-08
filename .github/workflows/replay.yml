@@ -1,14 +1,28 @@
-# Protected replay workflow: runs the arta/ replay evaluations for a pull request and signs
-# one evaluation-result attestation per evaluation.
+# Protected replay workflow: runs the arta/ replay evaluations for a pull request, signs one
+# evaluation-result attestation per evaluation and reports the gate result.
+#
+# Jobs
+#   revision  (trusted)    computes the Change Revision from git; runs no PR code
+#   replay    (untrusted)  runs PR head code next to the base on the pinned dataset
+#   attest    (signing)    signs the statement files with actions/attest; runs no PR code
+#   gate      (trusted)    checks the signatures, runs the gate and writes the job summary
 #
 # Trust boundaries
 # - pull_request_target runs this file from main, so its Sigstore identity is
 #   https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main,
 #   the identity listed in eligible_verifiers. A PR cannot change the workflow it is checked by.
 # - Rules (arta/), harness and dataset are read from the PR base, never from the PR head.
-# - The candidate (PR head) code runs only in the `replay` job: read-only token, no secrets,
-#   no OIDC token. The `attest` job holds the signing identity and never checks out or runs
-#   candidate code; it only signs the statement files produced by `replay`.
+# - PR head code runs only in `replay`: read-only token, no secrets, no OIDC token, no
+#   persisted git credentials. `attest` holds the signing identity and never checks out or runs
+#   PR code; it signs only the statement files that `replay` uploaded.
+# - Values from the event (title, login, refs) reach scripts only through env, never inline.
+#
+# Limits
+# - PR code and the replay kit run in the same job, so PR code could rewrite its own statement
+#   file. `attest` checks that the statement names this head commit and evaluation, but real
+#   use needs a sandboxed runner without egress (see the @arta/replay README).
+# - Decisions live in the Artaline service, not in this repository. Without them the best
+#   result here is "Waiting for approval", and the gate job fails until the gate is assured.
 name: replay
 
 on:
@@ -22,8 +36,68 @@ concurrency:
   group: replay-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
+env:
+  # TODO: @arta/cli and @arta/replay are not published to npm yet, so the install steps fail
+  # until they are. Set the repository variable ARTA_TOOLS_SPEC to install from elsewhere (for
+  # example two tarball URLs), and pin exact versions once the packages exist.
+  ARTA_TOOLS_SPEC: ${{ vars.ARTA_TOOLS_SPEC || '@arta/cli @arta/replay' }}
+  RUNNER_IDENTITY: https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main
+  PREDICATE_TYPE: https://artaline.example/attestations/evaluation-result/v3
+  DATASET: datasets/pricing-updates-2026-10
+
 jobs:
+  revision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      revision_digest: ${{ steps.revision.outputs.revision_digest }}
+    steps:
+      # Git objects only: nothing from the PR is executed in this job.
+      - name: Fetch base and head history
+        uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          fetch-depth: 0
+          path: repo
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Artaline tools
+        run: npm install -g $ARTA_TOOLS_SPEC
+
+      - name: Compute the Change Revision
+        id: revision
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          # Expiry of the agent's mandate; required when an agent authored the PR.
+          MANDATE_EXPIRES: ${{ vars.ARTA_MANDATE_EXPIRES }}
+        run: |
+          args=()
+          if [ -n "$MANDATE_EXPIRES" ]; then args+=(--mandate-expires "$MANDATE_EXPIRES"); fi
+          # Rules are read at the base commit (git show), never from the head.
+          arta revision --repo repo --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" --author "$PR_AUTHOR" --title "$PR_TITLE" \
+            --repo-name "$GITHUB_REPOSITORY" "${args[@]}" --out revision.json
+          echo "revision_digest=$(jq -r .revision_digest revision.json)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: revision
+          path: revision.json
+          if-no-files-found: error
+          retention-days: 30
+
   replay:
+    needs: revision
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -52,10 +126,9 @@ jobs:
         with:
           node-version: 24
 
-      # TODO: @arta/cli and @arta/replay are not published to npm yet. Until they are, this
-      # step fails; pin exact versions once they exist.
+      # Installed before any PR code runs. Nothing is installed from head/.
       - name: Install Artaline tools
-        run: npm i -g @arta/cli @arta/replay
+        run: npm install -g $ARTA_TOOLS_SPEC
 
       - name: Run ${{ matrix.evaluation }}
         working-directory: baseline
@@ -63,17 +136,21 @@ jobs:
           EVALUATION: ${{ matrix.evaluation }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVISION_DIGEST: ${{ needs.revision.outputs.revision_digest }}
         run: |
           # Exit 0 = passed, 1 = failed. Both produce a statement that must be signed.
           set +e
           arta-replay run \
             --evaluation "arta/evaluations/${EVALUATION}.yaml" \
-            --dataset datasets/pricing-updates-2026-10 \
+            --dataset "$DATASET" \
             --baseline "$GITHUB_WORKSPACE/baseline" \
             --head "$GITHUB_WORKSPACE/head" \
             --adapter harness/pricing/adapter.mjs \
             --baseline-sha "$BASE_SHA" \
             --head-sha "$HEAD_SHA" \
+            --revision-digest "$REVISION_DIGEST" \
+            --runner-identity "$RUNNER_IDENTITY" \
+            --subject-name "$GITHUB_REPOSITORY" \
             --out "$GITHUB_WORKSPACE/out"
           code=$?
           set -e
@@ -83,8 +160,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: statement-${{ matrix.evaluation }}
-          path: out/${{ matrix.evaluation }}.statement.json
+          name: replay-${{ matrix.evaluation }}
+          path: |
+            out/${{ matrix.evaluation }}.statement.json
+            out/${{ matrix.evaluation }}.evidence.json
           if-no-files-found: error
           retention-days: 30
 
@@ -103,7 +182,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: statement-${{ matrix.evaluation }}
+          name: replay-${{ matrix.evaluation }}
           path: out
 
       - name: Extract predicate
@@ -123,5 +202,72 @@ jobs:
         uses: actions/attest@v2
         with:
           subject-path: out/${{ matrix.evaluation }}.statement.json
-          predicate-type: https://artaline.example/attestations/evaluation-result/v3
+          predicate-type: ${{ env.PREDICATE_TYPE }}
           predicate-path: out/${{ matrix.evaluation }}.predicate.json
+
+  gate:
+    needs: [revision, attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Check out rules (PR base, trusted)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: revision
+          path: in
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: replay-*
+          path: in/replay
+          merge-multiple: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Artaline tools
+        run: npm install -g $ARTA_TOOLS_SPEC
+
+      # `arta gate --local` does not check signatures, so check them here and pass the gate
+      # only statements signed by this workflow on main, in the wrapper form with the signer.
+      - name: Verify signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p in/verified
+          for stmt in in/replay/*.statement.json; do
+            gh attestation verify "$stmt" --repo "$GITHUB_REPOSITORY" \
+              --cert-identity "$RUNNER_IDENTITY" --predicate-type "$PREDICATE_TYPE"
+            jq --arg signer "$RUNNER_IDENTITY" \
+              '{statement: ., signer_identity: $signer, signature_verified: true}' "$stmt" \
+              > "in/verified/$(basename "$stmt")"
+          done
+
+      # The brief computes the same gate as `arta gate --local` and exits with its code.
+      - name: Gate
+        working-directory: base
+        run: |
+          set +e
+          arta brief --local \
+            --revision ../in/revision.json \
+            --attestations ../in/verified \
+            --evidence ../in/replay \
+            --policy arta/policy.yaml \
+            --evaluations arta/evaluations \
+            --contracts arta/contracts > ../brief.md
+          code=$?
+          set -e
+          cat ../brief.md >> "$GITHUB_STEP_SUMMARY"
+          # 0 assured, 1 blocked, 2 waiting for approval, other codes are errors.
+          echo "arta gate exit code: $code"
+          exit "$code"
