@@ -1,0 +1,18 @@
+{
+  "name": "artaline-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Replay demo for Artaline: the WI-128 pricing change, its pinned dataset, harness and rules.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "generate-dataset": "node scripts/generate-dataset.mjs",
+    "check-dataset": "node scripts/generate-dataset.mjs --check",
+    "check-bug": "node scripts/check-bug.mjs"
+  }
+}
