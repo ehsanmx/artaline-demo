@@ -1,0 +1,34 @@
+schema_version: "3.0"
+id: pricing.effective-price
+version: 1
+process: pricing
+kind: invariant
+severity: critical
+title: Effective price is unchanged by refactoring
+statement: >-
+  For every valid input sequence, the effective price of each offer
+  (amount in integer minor units plus ISO 4217 currency) after the change
+  is identical to the effective price produced by the baseline.
+rationale: >-
+  Customers are charged the effective price. Any difference is a pricing
+  error with direct financial and legal consequences.
+owner: "@acme/pricing-owners"
+exceptions:
+  - description: Inputs the baseline rejects as invalid
+    condition: baseline returns outcome invalid for the update; the candidate must also reject it
+sources:
+  - kind: code
+    locator:
+      repo: ehsanmx/artaline-demo
+      commit: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+      path: src/pricing/effective-price.js
+      lines: "1-12"
+    note: Promotion discount in integer minor units, rounded half up
+  - kind: test
+    locator:
+      repo: ehsanmx/artaline-demo
+      commit: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+      path: test/apply-price-update.test.js
+      lines: "69-72"
+evaluations:
+  - replay.effective-price

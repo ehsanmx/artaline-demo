@@ -1,0 +1,29 @@
+schema_version: "3.0"
+id: pricing.seller-authorization
+version: 1
+process: pricing
+kind: invariant
+title: Every price change is seller-authorized
+statement: >-
+  Every change of an offer's effective price traces to an authorized seller operation
+  (seller API call or approved bulk import by the offer's own seller).
+rationale: >-
+  Marketplace terms forbid price changes the seller did not request. Unauthorized changes
+  are a compliance and trust issue.
+owner: "@acme/pricing-owners"
+severity: critical
+sources:
+  - kind: code
+    locator:
+      repo: ehsanmx/artaline-demo
+      commit: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+      path: src/pricing/authorize.js
+      lines: "1-11"
+  - kind: test
+    locator:
+      repo: ehsanmx/artaline-demo
+      commit: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+      path: test/apply-price-update.test.js
+      lines: "48-62"
+evaluations:
+  - replay.authorization-trace

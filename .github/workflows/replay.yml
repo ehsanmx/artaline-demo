@@ -1,0 +1,127 @@
+# Protected replay workflow: runs the arta/ replay evaluations for a pull request and signs
+# one evaluation-result attestation per evaluation.
+#
+# Trust boundaries
+# - pull_request_target runs this file from main, so its Sigstore identity is
+#   https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main,
+#   the identity listed in eligible_verifiers. A PR cannot change the workflow it is checked by.
+# - Rules (arta/), harness and dataset are read from the PR base, never from the PR head.
+# - The candidate (PR head) code runs only in the `replay` job: read-only token, no secrets,
+#   no OIDC token. The `attest` job holds the signing identity and never checks out or runs
+#   candidate code; it only signs the statement files produced by `replay`.
+name: replay
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: replay-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        evaluation: [replay.event-stream, replay.effective-price, replay.authorization-trace]
+    steps:
+      - name: Check out baseline (PR base, trusted)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+
+      - name: Check out head (PR head, untrusted)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # TODO: @arta/cli and @arta/replay are not published to npm yet. Until they are, this
+      # step fails; pin exact versions once they exist.
+      - name: Install Artaline tools
+        run: npm i -g @arta/cli @arta/replay
+
+      - name: Run ${{ matrix.evaluation }}
+        working-directory: baseline
+        env:
+          EVALUATION: ${{ matrix.evaluation }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # Exit 0 = passed, 1 = failed. Both produce a statement that must be signed.
+          set +e
+          arta-replay run \
+            --evaluation "arta/evaluations/${EVALUATION}.yaml" \
+            --dataset datasets/pricing-updates-2026-10 \
+            --baseline "$GITHUB_WORKSPACE/baseline" \
+            --head "$GITHUB_WORKSPACE/head" \
+            --adapter harness/pricing/adapter.mjs \
+            --baseline-sha "$BASE_SHA" \
+            --head-sha "$HEAD_SHA" \
+            --out "$GITHUB_WORKSPACE/out"
+          code=$?
+          set -e
+          echo "arta-replay exit code: $code"
+          test -f "$GITHUB_WORKSPACE/out/${EVALUATION}.statement.json"
+          if [ "$code" -gt 1 ]; then exit "$code"; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: statement-${{ matrix.evaluation }}
+          path: out/${{ matrix.evaluation }}.statement.json
+          if-no-files-found: error
+          retention-days: 30
+
+  attest:
+    needs: replay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        evaluation: [replay.event-stream, replay.effective-price, replay.authorization-trace]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: statement-${{ matrix.evaluation }}
+          path: out
+
+      - name: Extract predicate
+        env:
+          EVALUATION: ${{ matrix.evaluation }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          stmt="out/${EVALUATION}.statement.json"
+          # The statement must be about this PR head and this evaluation.
+          jq -e --arg sha "$HEAD_SHA" --arg id "$EVALUATION" \
+            '.subject[0].digest.gitCommit == $sha and .predicate.evaluation_id == $id' "$stmt" > /dev/null
+          jq '.predicate' "$stmt" > "out/${EVALUATION}.predicate.json"
+
+      # actions/attest accepts sha256 subjects only, so the signed subject is the statement
+      # file itself; the statement inside names the PR head commit (gitCommit) as its subject.
+      - name: Sign attestation
+        uses: actions/attest@v2
+        with:
+          subject-path: out/${{ matrix.evaluation }}.statement.json
+          predicate-type: https://artaline.example/attestations/evaluation-result/v3
+          predicate-path: out/${{ matrix.evaluation }}.predicate.json

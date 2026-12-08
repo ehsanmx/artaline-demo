@@ -1,0 +1,30 @@
+schema_version: "3.0"
+id: pricing.required-events
+version: 1
+process: pricing
+kind: invariant
+title: Required PriceChanged events are emitted once, in order
+statement: >-
+  Every PriceChanged event required by a registered consumer is emitted exactly once,
+  and events for the same offer are emitted in operation order. A change of the effective
+  price's amount or currency is a price change.
+rationale: >-
+  Search, checkout and seller payouts consume PriceChanged. A missing or reordered event
+  leaves downstream systems with a stale price.
+owner: "@acme/pricing-owners"
+severity: required
+sources:
+  - kind: code
+    locator:
+      repo: ehsanmx/artaline-demo
+      commit: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+      path: src/pricing/apply-price-update.js
+      lines: "45-60"
+  - kind: test
+    locator:
+      repo: ehsanmx/artaline-demo
+      commit: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+      path: test/apply-price-update.test.js
+      lines: "16-37"
+evaluations:
+  - replay.event-stream

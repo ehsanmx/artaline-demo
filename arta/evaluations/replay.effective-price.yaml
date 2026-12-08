@@ -1,0 +1,27 @@
+schema_version: "3.0"
+id: replay.effective-price
+contract_ids:
+  - pricing.effective-price
+method: differential_replay
+harness:
+  repo: ehsanmx/artaline-demo
+  path: harness/pricing
+  ref: bac7fa80895b6c69d64e5fd59fbf04f7a40adf54
+dataset:
+  id: pricing-updates-2026-10
+  digest: sha256:0fa8a0debc9eb9ba026f1609b00ee3766ef10774960f11d3611e0bd6287d2f0c
+  classification: synthetic
+  description: 12,000 synthetic offer price-update sequences incl. unchanged repeats, retries, unauthorized attempts and 3 currency-only changes
+comparator:
+  type: exact
+  params:
+    fields:
+      - effective_price.amount_minor
+      - effective_price.currency
+    key: offer_id
+pass_criteria: Every replayed sequence yields the same effective price (amount and currency) on head as on baseline.
+required: true
+allow_not_applicable: false
+eligible_verifiers:
+  - https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main
+max_age_days: null

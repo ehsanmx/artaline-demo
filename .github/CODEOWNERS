@@ -1,0 +1,8 @@
+# Rules, the trusted harness, the pinned dataset and the signing workflow need owner review.
+# In the fictional story the owner is @acme/pricing-owners (see arta/policy.yaml); in this
+# demo repository that role is held by the repository owner.
+/arta/                      @ehsanmx
+/harness/                   @ehsanmx
+/datasets/                  @ehsanmx
+/.github/workflows/         @ehsanmx
+/.github/CODEOWNERS         @ehsanmx

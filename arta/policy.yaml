@@ -1,0 +1,45 @@
+# arta/policy.yaml: rules for the fictional "Acme Marketplace" pricing process (demo data).
+# Changed only through normal PR review by CODEOWNERS.
+schema_version: "3.0"
+version: 1
+processes:
+  - id: pricing
+    title: Marketplace offer pricing
+    repo: ehsanmx/artaline-demo
+    paths:
+      - "src/pricing/**"
+    owners: "@acme/pricing-owners"
+    approvers:
+      - jonas-weber
+    ship_approvers:
+      - jonas-weber
+    decision_validity_days: 14
+    critical:
+      min_approvers: 1
+    verify:
+      max_fix_attempts: 3
+    replay:
+      max_dataset_age_days: 90
+    ship:
+      steps:
+        - {environment: staging, percent: 100, soak_minutes: 0, requires_ship_approval: false}
+        - {environment: production-10, percent: 10, soak_minutes: 30}
+        - {environment: production-50, percent: 50, soak_minutes: 60, requires_ship_approval: false}  # covered by the single production approval
+        - {environment: production, percent: 100, requires_ship_approval: false}
+    operate:
+      observation_days: 7
+    default_agents:
+      draft_spec: codex-agent
+      build: codex-agent
+      fix: codex-agent
+agents:
+  - id: codex-agent[bot]
+    mandate:
+      autonomy_level: 3
+      allowed_actions:
+        - read_code
+        - read_ci_results
+        - run_sandbox_tests
+        - draft_spec
+        - propose_change
+        - trigger_rollout
