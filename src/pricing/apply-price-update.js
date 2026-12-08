@@ -20,7 +20,7 @@ export function createOfferState(offer, { now }) {
 /**
  * Applies one seller price update to an offer. Pure: the caller passes the clock.
  * update: { op_id, at, seller_id, channel, import_approved?, price: { amount_minor, currency } }
- * Returns { state, events, outcome } where outcome is applied | duplicate | rejected | invalid.
+ * Returns { state, events, outcome } where outcome is applied | unchanged | duplicate | rejected | invalid.
  */
 export function applyPriceUpdate(state, update, { now }) {
   // Retries carry the same op_id; an operation is applied at most once.
@@ -32,7 +32,14 @@ export function applyPriceUpdate(state, update, { now }) {
 
   const applied_op_ids = [...state.applied_op_ids, update.op_id];
 
-  // Recompute the effective price for every accepted update.
+  // WI-128: most seller updates repeat the current price. Skip the expensive recompute
+  // (and the republish) when the price did not change. Amount AND currency must match:
+  // 1999 EUR -> 1999 PLN is a price change.
+  if (samePrice(update.price, state.seller_price)) {
+    return { state: { ...state, applied_op_ids, updated_at: now.toISOString() }, events: [], outcome: 'unchanged' };
+  }
+
+  // Recompute the effective price for every changed update.
   const effective_price = computeEffectivePrice(update.price, state.offer);
   const next = {
     ...state,
