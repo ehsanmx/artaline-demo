@@ -21,7 +21,7 @@ The `pricing` process computes an offer's effective price from seller price upda
 | rev 1 | `3c1be279a0f45a155aa2f6e4395e15e09db65907` | **failed** (3 of 12,000) | passed | passed |
 | rev 2 | `b06a3a7c0830d0a40669e191ccfaccd8de727847` | passed | passed | passed |
 
-The harness is pinned at `bac7fa80895b6c69d64e5fd59fbf04f7a40adf54`, the commit that added it. The same SHAs are in [`demo/shas.json`](demo/shas.json). Commits on `main` after the baseline change only documentation, the demo script and the workflow; `src/`, `arta/`, the harness and the dataset are unchanged.
+The harness is pinned at `bac7fa80895b6c69d64e5fd59fbf04f7a40adf54`, the commit that added it. The same SHAs are in [`demo/shas.json`](demo/shas.json). Commits on `main` after the baseline change only documentation, the demo script, the bundled tools and the workflow; `src/`, `arta/`, the harness and the dataset are unchanged.
 
 The diff between revisions is one line in [`src/pricing/apply-price-update.js`](src/pricing/apply-price-update.js):
 
@@ -41,9 +41,10 @@ The diff between revisions is one line in [`src/pricing/apply-price-update.js`](
 | `datasets/pricing-updates-2026-10/` | The pinned dataset: `manifest.json` and `cases.jsonl` (12,000 update sequences, one offer each). |
 | `scripts/generate-dataset.mjs` | Seeded generator for the dataset. It checks that exactly 3 cases contain an authorized currency-only change. Run with `--check` to confirm the committed files match. |
 | `scripts/check-bug.mjs` | Replays baseline, rev 1 and rev 2 through the adapter with no Artaline packages. |
+| `tools/` | The Artaline tools as single-file bundles: `arta.mjs` (`@arta/cli`), `arta-replay.mjs` (`@arta/replay`) with its replay child process in `replay/runner/child.mjs`, and `THIRD-PARTY-NOTICES.txt`. Built with `npm run bundle` from Artaline commit `57311e5`. Used by the demo and the workflow, always from the protected base. |
 | `scripts/demo.sh` | Runs the whole story with the Artaline tools: revisions, replays, gate, approval, export. Expected output in `demo/expected-output.txt`. |
 | `.github/workflows/replay.yml` | The protected workflow that replays a PR and signs one attestation per evaluation. |
-| `.github/CODEOWNERS` | Owner review for `arta/`, `harness/`, `datasets/` and workflows. |
+| `.github/CODEOWNERS` | Owner review for `arta/`, `harness/`, `datasets/`, `tools/` and workflows. |
 
 ### Dataset
 
@@ -63,15 +64,12 @@ Each line is `{"case_id", "at", "input": {"offer", "updates": [...]}}`. The repl
 
 ## Run the demo
 
-You need Node.js 22.12 or later and git.
+You need Node.js 22.12 or later and git. Nothing to install: the Artaline tools ship in `tools/` as single files.
 
 ```sh
 git clone https://github.com/ehsanmx/artaline-demo.git && cd artaline-demo
-npm install -g @arta/cli @arta/replay    # not published yet, see below
 scripts/demo.sh
 ```
-
-`@arta/cli` and `@arta/replay` are not on npm yet. Until they are, build them from the Artaline repository and point the script at them: `ARTA_CLI=<artaline>/packages/cli/bin/arta.js ARTA_REPLAY=<artaline>/packages/replay/bin/arta-replay.js scripts/demo.sh`. The script looks for `$ARTA_CLI`/`$ARTA_REPLAY`, then `arta`/`arta-replay` on your PATH, then `node_modules/.bin`.
 
 It prints (also in [`demo/expected-output.txt`](demo/expected-output.txt)):
 
@@ -90,10 +88,10 @@ the pricing process). Rules, harness and data come from main (0dfa3d1).
     ✓ replay.effective-price passed — 12,000 cases
     ✓ replay.authorization-trace passed — 12,000 cases
   The gate:
-    ✗ Blocked — 1 thing needs to happen
+    ✗ Blocked — 2 things need to happen
       A rule failed on test data. [EVALUATION_FAILED replay.event-stream]
       Waiting for a person to approve. [APPROVAL_MISSING]
-  Jonas's brief says: "Blocked — 1 thing needs to happen"
+  Jonas's brief says: "Blocked — 2 things need to happen"
   The 3 failing cases go back to the agent (fix attempt 1 of 3).
 
 2. The fix
@@ -108,7 +106,7 @@ the pricing process). Rules, harness and data come from main (0dfa3d1).
   Jonas's brief says: "Ready for your approval"
 
 3. Jonas approves
-  jonas-weber approves exactly rev 2 (revision sha256:ad3cf84f112a…).
+  jonas-weber approves exactly rev 2 (revision sha256:7952f711e80e…).
   The gate:
     ✓ Assured
       Valid until 2026-12-01T16:05:00Z.
@@ -127,7 +125,7 @@ Locally nothing is signed: the gate trusts each result as signed by its runner_i
 In CI, .github/workflows/replay.yml signs each result in a job the PR code never runs in.
 ```
 
-The script stops with an error if any step ends differently. Times are fixed, so the output is the same on every run. `scripts/demo.sh --check` compares the output with `demo/expected-output.txt`. `scripts/demo.sh --keep` keeps the generated files (revisions, statements, evidence, briefs, exports) in `out/`.
+The script stops with an error if any step ends differently. Times are fixed, so the output is the same on every run. `scripts/demo.sh --check` compares the output with `demo/expected-output.txt`. `scripts/demo.sh --keep` keeps the generated files (revisions, statements, evidence, briefs, exports) in `out/`. To use other builds of the tools, set `ARTA_CLI` and `ARTA_REPLAY` to their paths.
 
 **Signed in CI, trusted locally.** In CI, `.github/workflows/replay.yml` signs each replay result with the workflow's Sigstore identity, in a job where the PR code never runs, and the gate job checks those signatures. Locally nothing is signed: `arta gate --local` trusts each result as signed by the `runner_identity` written in it, and says so. The local run shows the logic; only the CI run is evidence.
 
@@ -141,7 +139,7 @@ node scripts/check-bug.mjs                 # baseline vs rev 1 vs rev 2 on 12,00
 
 ## How the trust boundary works
 
-- **Rules come from the base.** Rules, harness and dataset are read from the protected base, never from the PR. Changes to them need CODEOWNERS review.
+- **Rules come from the base.** Rules, harness, dataset and tools are read from the protected base, never from the PR. Changes to them need CODEOWNERS review.
 - **Untrusted code can't sign.** `replay.yml` runs the candidate code in a job with a read-only token and no secrets. A separate job holds the signing identity (`id-token: write`) and only signs the statement files. The candidate code never runs there.
 - **The gate checks the signer.** A last job checks each signature with `gh attestation verify` against the pinned identity, runs the gate on the verified results only and writes the plain-language brief as the job summary.
 - **Verifiers are pinned.** The signer's identity is `https://github.com/ehsanmx/artaline-demo/.github/workflows/replay.yml@refs/heads/main`. That is the only entry in each evaluation's `eligible_verifiers`.

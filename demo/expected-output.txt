@@ -12,10 +12,10 @@ the pricing process). Rules, harness and data come from main (0dfa3d1).
     ✓ replay.effective-price passed — 12,000 cases
     ✓ replay.authorization-trace passed — 12,000 cases
   The gate:
-    ✗ Blocked — 1 thing needs to happen
+    ✗ Blocked — 2 things need to happen
       A rule failed on test data. [EVALUATION_FAILED replay.event-stream]
       Waiting for a person to approve. [APPROVAL_MISSING]
-  Jonas's brief says: "Blocked — 1 thing needs to happen"
+  Jonas's brief says: "Blocked — 2 things need to happen"
   The 3 failing cases go back to the agent (fix attempt 1 of 3).
 
 2. The fix
@@ -30,7 +30,7 @@ the pricing process). Rules, harness and data come from main (0dfa3d1).
   Jonas's brief says: "Ready for your approval"
 
 3. Jonas approves
-  jonas-weber approves exactly rev 2 (revision sha256:ad3cf84f112a…).
+  jonas-weber approves exactly rev 2 (revision sha256:7952f711e80e…).
   The gate:
     ✓ Assured
       Valid until 2026-12-01T16:05:00Z.

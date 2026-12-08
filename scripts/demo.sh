@@ -5,8 +5,9 @@
 #   scripts/demo.sh --keep    keep the generated files in out/ and print where
 #   scripts/demo.sh --check   run the story and diff its output against demo/expected-output.txt
 #
-# Tools are looked up in this order: $ARTA_CLI / $ARTA_REPLAY, then arta / arta-replay on PATH,
-# then node_modules/.bin. A path ending in .js is run with node.
+# Needs Node.js 22.12 or later and git. The Artaline tools ship with the demo as single files in
+# tools/ (arta.mjs, arta-replay.mjs). Set $ARTA_CLI / $ARTA_REPLAY to use other builds; a path
+# ending in .js or .mjs is run with node.
 #
 # Every step must end with its expected exit code (replay: 0 passed, 1 failed; gate: 0 assured,
 # 1 blocked, 2 waiting for approval); otherwise the script stops with exit code 1.
@@ -53,30 +54,25 @@ if [ "$CHECK" = 1 ]; then
 fi
 
 # --- Tools ------------------------------------------------------------------------------------
-# find_tool <env value> <command name>: prints the path of the tool, or nothing.
+node -e '
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (major < 22 || (major === 22 && minor < 12)) {
+    console.error("Node.js 22.12 or later is needed (found " + process.version + ").");
+    process.exit(1);
+  }' || exit 1
+# find_tool <env value> <bundled file>: prints the path of the tool, or nothing.
 find_tool() {
   if [ -n "$1" ]; then
-    [ -e "$1" ] || command -v "$1" >/dev/null || { echo "Not found: $1 (set in the environment)" >&2; return 0; }
-    echo "$1"
-  elif command -v "$2" >/dev/null; then
-    command -v "$2"
-  elif [ -x "node_modules/.bin/$2" ]; then
-    echo "$ROOT/node_modules/.bin/$2"
+    if [ -e "$1" ] || command -v "$1" >/dev/null; then echo "$1"; else echo "Not found: $1 (set in the environment)" >&2; fi
+  elif [ -f "$ROOT/tools/$2" ]; then
+    echo "$ROOT/tools/$2"
   fi
 }
-ARTA_CLI=$(find_tool "${ARTA_CLI:-}" arta)
-ARTA_REPLAY=$(find_tool "${ARTA_REPLAY:-}" arta-replay)
+ARTA_CLI=$(find_tool "${ARTA_CLI:-}" arta.mjs)
+ARTA_REPLAY=$(find_tool "${ARTA_REPLAY:-}" arta-replay.mjs)
 if [ -z "$ARTA_CLI" ] || [ -z "$ARTA_REPLAY" ]; then
-  cat >&2 <<'EOF'
-The Artaline tools were not found (arta and arta-replay).
-
-Install them with:
-    npm install -g @arta/cli @arta/replay
-They are not published to npm yet. Until then, build them from the Artaline repository
-(packages/cli and packages/replay: npm install && npm run build) and point to the binaries:
-    ARTA_CLI=<artaline>/packages/cli/bin/arta.js \
-    ARTA_REPLAY=<artaline>/packages/replay/bin/arta-replay.js scripts/demo.sh
-EOF
+  echo "The Artaline tools were not found. They ship in tools/ (arta.mjs, arta-replay.mjs);" >&2
+  echo "restore them with: git checkout -- tools" >&2
   exit 127
 fi
 run_tool() {
@@ -154,15 +150,15 @@ extract() { mkdir -p "$WORK/code/$1"; git archive "$2" | tar -x -C "$WORK/code/$
 
 field() { node -p "require(process.argv[1]).$2" "$1"; }
 
-GATE_ARGS=(--policy arta/policy.yaml --evaluations arta/evaluations --contracts arta/contracts
-           --requester "$REQUESTER")
+# The requester (who may not approve) comes from the revision's work_item.
+GATE_ARGS=(--policy arta/policy.yaml --evaluations arta/evaluations --contracts arta/contracts)
 
 # replay_and_gate <rev> <head sha> <now> <expected gate exit code>
 replay_and_gate() {
   local rev=$1 head=$2 now=$3 want_gate=$4
   extract "$rev" "$head"
   expect 0 arta revision --repo . --base "$BASELINE" --head "$head" --pr "$PR" \
-    --author "$AGENT" --executor "$AGENT" --repo-name "$REPO_NAME" --requester "$REQUESTER" \
+    --author "$AGENT" --executor "$AGENT" --repo-name "$REPO_NAME" --work-item WI-128 --requester "$REQUESTER" \
     --mandate-expires "$MANDATE_EXPIRES" --out "$WORK/$rev.revision.json"
   local digest
   digest=$(field "$WORK/$rev.revision.json" revision_digest)
