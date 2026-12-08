@@ -70,3 +70,12 @@ test('promotions round half up in integer minor units', () => {
   assert.deepEqual(computeEffectivePrice({ amount_minor: 1999, currency: 'EUR' }, { promotion_pct: 15 }), { amount_minor: 1699, currency: 'EUR' });
   assert.deepEqual(computeEffectivePrice({ amount_minor: 1001, currency: 'EUR' }, { promotion_pct: 50 }), { amount_minor: 501, currency: 'EUR' });
 });
+
+test('WI-128: an unchanged price skips the recompute but records the operation', () => {
+  const s = createOfferState(offer, { now });
+  const r = applyPriceUpdate(s, update('op-1', 1999, 'EUR'), { now });
+  assert.equal(r.outcome, 'unchanged');
+  assert.deepEqual(r.events, []);
+  assert.deepEqual(r.state.effective_price, s.effective_price);
+  assert.equal(applyPriceUpdate(r.state, update('op-1', 1999, 'EUR'), { now }).outcome, 'duplicate');
+});
